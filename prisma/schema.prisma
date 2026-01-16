@@ -1,0 +1,365 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  MEMBER
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  emailVerified DateTime?
+  role          Role      @default(MEMBER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  workspaceId   String?
+  workspace     Workspace? @relation(fields: [workspaceId], references: [id])
+
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  assignedTasks   Task[]      @relation("TaskAssignee")
+  createdTasks    Task[]      @relation("TaskCreator")
+  ownedOKRs       OKR[]       @relation("OKROwner")
+  chatMessages    ChatMessage[]
+  chatSessions    ChatSession[]
+  activities      ActivityLog[]
+  invitations     Invitation[]  @relation("InvitationSender")
+
+  accounts      Account[]
+  sessions      Session[]
+
+  @@index([workspaceId])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ownerId     String
+  owner       User     @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+
+  members     User[]
+  projects    Project[]
+  okrs        OKR[]
+  invitations Invitation[]
+  activities  ActivityLog[]
+
+  @@index([ownerId])
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  status      ProjectStatus @default(PLANNING)
+  startDate   DateTime?
+  endDate     DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  tasks       Task[]
+  boards      Board[]
+  okrLinks    OKRProjectLink[]
+
+  @@index([workspaceId])
+  @@index([status])
+}
+
+model Board {
+  id          String   @id @default(cuid())
+  name        String
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  columns     Column[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([projectId])
+}
+
+model Column {
+  id        String   @id @default(cuid())
+  name      String
+  order     Int
+  boardId   String
+  board     Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([boardId])
+}
+
+model Task {
+  id          String     @id @default(cuid())
+  title       String
+  description String?    @db.Text
+  status      TaskStatus @default(TODO)
+  priority    Priority   @default(MEDIUM)
+  order       Int        @default(0)
+  dueDate     DateTime?
+  startDate   DateTime?
+  estimatedHours Float?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  projectId   String
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  columnId    String?
+  column      Column?    @relation(fields: [columnId], references: [id], onDelete: SetNull)
+
+  assigneeId  String?
+  assignee    User?      @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  creatorId   String?
+  creator     User?      @relation("TaskCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+
+  parentId    String?
+  parent      Task?      @relation("SubTasks", fields: [parentId], references: [id], onDelete: SetNull)
+  subtasks    Task[]     @relation("SubTasks")
+
+  labels      TaskLabel[]
+  comments    TaskComment[]
+
+  @@index([projectId])
+  @@index([columnId])
+  @@index([assigneeId])
+  @@index([status])
+  @@index([priority])
+}
+
+model Label {
+  id        String      @id @default(cuid())
+  name      String
+  color     String
+  tasks     TaskLabel[]
+  createdAt DateTime    @default(now())
+}
+
+model TaskLabel {
+  taskId  String
+  task    Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  labelId String
+  label   Label  @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, labelId])
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([taskId])
+}
+
+model OKR {
+  id          String       @id @default(cuid())
+  objective   String
+  description String?      @db.Text
+  cycle       String       // e.g., "Q1-2024", "2024"
+  startDate   DateTime?
+  endDate     DateTime?
+  progress    Float        @default(0) // 0-100
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  ownerId     String
+  owner       User         @relation("OKROwner", fields: [ownerId], references: [id])
+
+  workspaceId String
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  keyResults  KeyResult[]
+  projectLinks OKRProjectLink[]
+
+  parentId    String?
+  parent      OKR?         @relation("OKRAlignment", fields: [parentId], references: [id], onDelete: SetNull)
+  children    OKR[]        @relation("OKRAlignment")
+
+  @@index([ownerId])
+  @@index([workspaceId])
+  @@index([cycle])
+}
+
+model KeyResult {
+  id           String   @id @default(cuid())
+  title        String
+  description  String?
+  targetValue  Float
+  currentValue Float    @default(0)
+  unit         String?  // e.g., "%", "count", "$"
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  okrId        String
+  okr          OKR      @relation(fields: [okrId], references: [id], onDelete: Cascade)
+
+  @@index([okrId])
+}
+
+model OKRProjectLink {
+  okrId     String
+  okr       OKR     @relation(fields: [okrId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([okrId, projectId])
+}
+
+model ChatSession {
+  id        String        @id @default(cuid())
+  title     String?
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  ChatMessage[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([userId])
+}
+
+model ChatMessage {
+  id        String      @id @default(cuid())
+  content   String      @db.Text
+  role      MessageRole
+  metadata  Json?       // For rich content, links, etc.
+  createdAt DateTime    @default(now())
+
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId])
+  @@index([userId])
+}
+
+model Invitation {
+  id          String   @id @default(cuid())
+  email       String
+  role        Role     @default(MEMBER)
+  token       String   @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  senderId    String
+  sender      User      @relation("InvitationSender", fields: [senderId], references: [id])
+
+  @@index([workspaceId])
+  @@index([email])
+  @@index([token])
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  action      String   // e.g., "task.created", "project.updated"
+  entityType  String   // e.g., "task", "project", "okr"
+  entityId    String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([workspaceId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
